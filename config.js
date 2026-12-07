@@ -1,8 +1,8 @@
-// Paste your Firebase web config here (Firebase console → Project settings → Your apps → Web app).
-// Until you do, the app runs in DEMO MODE: everything is saved on this device only.
 export const firebaseConfig = {
-  apiKey: "PASTE_API_KEY",
-  authDomain: "PASTE_PROJECT_ID.firebaseapp.com",
-  projectId: "PASTE_PROJECT_ID",
-  appId: "PASTE_APP_ID",
+  apiKey: "AIzaSyCWuQ3ayl6wZldcu5LYEUmXLAWyjiAaqPs",
+  authDomain: "closet-17c79.firebaseapp.com",
+  projectId: "closet-17c79",
+  storageBucket: "closet-17c79.firebasestorage.app",
+  messagingSenderId: "1010213591373",
+  appId: "1:1010213591373:web:98f6d1ea63bd1a5f373f04",
 };
