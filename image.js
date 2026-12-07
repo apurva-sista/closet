@@ -117,7 +117,7 @@ export async function processPhoto(file, { kind = "garment", removeBg = true, fi
   }
   if (!cut) cut = src;
   onStatus("Styling…");
-  if (fixLight) relight(cut, kind === "garment" && bgRemoved ? 0.7 : 0);
+  if (fixLight) relight(cut, 0);
 
   const W = 1000, H = kind === "outfit" ? 1250 : 1000;
   const out = canvas(W, H), ctx = out.getContext("2d");
