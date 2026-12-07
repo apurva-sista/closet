@@ -229,7 +229,7 @@ function viewGarmentForm(id) {
       <input type="file" accept="image/*" id="file" style="position:absolute;opacity:0;width:1px;height:1px"></label>
     <div id="opts" ${g ? "hidden" : ""} style="margin-top:6px">
       <label class="toggle">Remove background (AI) <input type="checkbox" id="optBg" checked></label>
-      <label class="toggle">Fix lighting &amp; soften wrinkles <input type="checkbox" id="optLight" checked></label>
+      <label class="toggle">Fix lighting <input type="checkbox" id="optLight" checked></label>
     </div>
     <form id="gf" class="stack" style="margin-top:14px">
       <div class="field"><label for="name">Name</label><input id="name" value="${esc(g?.name || "")}" placeholder="e.g. Cable-knit crewneck"></div>
