@@ -7,7 +7,7 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const app = $("#app");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const data = { garments: [], outfits: [], lookbooks: [], trips: [] };
-const ui = { query: "", tags: [], closetFilter: "all", outfitFilter: "all", form: false, lbEdit: false, loaded: new Set() };
+const ui = { query: "", lbQuery: "", tags: [], closetFilter: "all", outfitFilter: "all", form: false, lbEdit: false, loaded: new Set() };
 const byId = (col, id) => data[col].find((x) => x.id === id);
 const newest = (arr) => [...arr].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 const go = (hash) => { location.hash = hash; };
@@ -17,13 +17,14 @@ const TAG_GROUPS = [
   ["type", "Type"], ["fit", "Fit"], ["occasion", "Occasion"], ["season", "Season"], ["color", "Color"], ["other", "Other"],
 ];
 const PRESETS = {
-  type: ["Top", "T-shirt", "Blouse", "Shirt", "Sweater", "Cardigan", "Jacket", "Coat", "Dress", "Skirt", "Pants", "Jeans", "Shorts", "Shoes", "Bag", "Accessory"],
-  fit: ["Relaxed", "Oversized", "Fitted", "Slim", "Cropped", "Regular", "Wide-leg", "Tailored"],
-  occasion: ["Casual", "Work", "Brunch", "Date night", "Party", "Formal", "Travel", "Gym", "Lounge"],
-  season: ["Spring", "Summer", "Fall", "Winter", "All year"],
-  color: ["Black", "White", "Cream", "Beige", "Brown", "Gray", "Navy", "Blue", "Red", "Pink", "Green", "Yellow", "Pattern"],
+  type: ["Top", "Bottoms", "Sweater", "Pants", "Shorts", "Tank Top", "Shoes", "Accessory", "Swim"],
+  fit: ["Oversized", "Cropped", "Fitted", "Regular"],
+  occasion: ["Work", "Lounge", "Gym", "Sleep", "Going Out"],
+  season: ["Spring", "Summer", "Fall", "Winter"],
+  color: ["Black", "White", "Cream", "Brown", "Gray", "Navy", "Blue", "Red", "Pink", "Green", "Yellow", "Purple", "Pattern"],
   other: [],
 };
+const sortAZ = (arr) => [...arr].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
 
 const ICON = {
   heart: (on) => `<svg width="20" height="20" viewBox="0 0 24 24" fill="${on ? "#C8102E" : "none"}" stroke="${on ? "#C8102E" : "#111"}" stroke-width="1.6" aria-hidden="true"><path d="M12 20s-7-4.4-9.3-8.6C1.2 8.6 2.8 5 6.3 5c2 0 3.2 1.1 3.7 2 .5-.9 1.7-2 3.7-2 3.5 0 5.1 3.6 3.6 6.4C19 15.6 12 20 12 20z"/></svg>`,
@@ -102,9 +103,11 @@ const pickGarments = (title, selected, pool = data.garments) => pickItems({ titl
 const pickOutfits = (title, selected) => pickItems({ title, items: newest(data.outfits), selected, tall: true, card: (o) => ({ label: o.name || (o.kind === "board" ? "Built outfit" : "Outfit photo"), search: o.name || "" }) });
 
 /* ============ shared bits ============ */
-const fmtDate = (s) => s ? new Date(s + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "";
-const tripDates = (t) => t.start ? `${fmtDate(t.start)}${t.end && t.end !== t.start ? " – " + fmtDate(t.end) : ""}` : "No dates";
-const isPast = (t) => t.end ? new Date(t.end + "T23:59:59") < new Date() : false;
+const fmtDate = (s) => s ? new Date(s + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
+const lbDates = (l) => l.start && l.end && l.end !== l.start ? `${fmtDate(l.start)} – ${fmtDate(l.end)}` : l.start ? fmtDate(l.start) : l.end ? `Until ${fmtDate(l.end)}` : "";
+const gPhotos = (g) => (g?.photos?.length ? g.photos : g ? [g.id] : []);
+const coverKey = (g) => gPhotos(g)[0];
+const garmentPhoto = (id) => { const g = byId("garments", id); return g ? photo(coverKey(g)) : Promise.resolve(null); };
 const flatTags = (tags) => Object.values(tags || {}).flat().map((t) => t.toLowerCase());
 const usedValues = (group) => [...new Set(data.garments.flatMap((g) => g.tags?.[group] || []))];
 const allUsedTags = () => [...new Set(data.garments.flatMap((g) => Object.values(g.tags || {}).flat()))].sort((a, b) => a.localeCompare(b));
@@ -152,7 +155,7 @@ function closetResults() {
     const day = Math.floor(now() / 864e5);
     const f = pool[day % pool.length];
     feature = `<div class="between" style="margin:16px 0 10px"><span class="kicker red">The Edit</span><span class="kicker">Today's pick</span></div>
-      <a class="feature" href="#/g/${f.id}"><img data-photo="${f.id}" src="${f.thumb}" alt="${esc(f.name)}"></a>
+      <a class="feature" href="#/g/${f.id}"><img data-photo="${coverKey(f)}" src="${f.thumb}" alt="${esc(f.name)}"></a>
       <div class="stack" style="gap:4px;margin:10px 0 4px"><h2 class="it">${esc(f.name || "Untitled")}</h2>
       <span class="kicker">${esc([f.brand, ...(f.tags?.fit || []), ...(f.tags?.occasion || []).slice(0, 1), ...(f.tags?.season || []).slice(0, 1)].filter(Boolean).join(" · "))}</span></div>`;
   }
@@ -189,81 +192,124 @@ function viewCloset() {
 function viewGarment(id) {
   const g = byId("garments", id);
   if (!g) { app.innerHTML = backBar() + `<p class="muted">This piece was removed.</p>`; return; }
+  const pics = gPhotos(g), np = pics.length;
   const worn = newest(data.outfits.filter((o) => (o.garmentIds || []).includes(id)));
-  const slides = 1 + worn.length;
+  const slides = np + worn.length;
+  const label = (i) => i < np ? (np > 1 ? `Photo ${i + 1} of ${np}` : "Flat lay") : `Outfit ${i - np + 1} of ${worn.length}`;
   app.innerHTML = `
     ${backBar(esc(g.tags?.type?.[0] || "Garment"), `<button class="icon-btn" data-act="favG" data-id="${id}" aria-label="${g.favorite ? "Remove from favorites" : "Add to favorites"}" aria-pressed="${!!g.favorite}">${ICON.heart(g.favorite)}</button>`)}
     <div class="carousel" id="car">
-      <div><img data-photo="${id}" src="${g.thumb}" alt="${esc(g.name)} flat lay"></div>
+      ${pics.map((k, i) => `<div><img data-photo="${k}" src="${i === 0 ? g.thumb : ""}" alt="${esc(g.name)} photo ${i + 1}"></div>`).join("")}
       ${worn.map((o) => `<a href="#/o/${o.id}"><img data-photo="${o.id}" src="${o.thumb}" alt="Outfit with ${esc(g.name)}"></a>`).join("")}
     </div>
     ${slides > 1 ? `<div class="dots" id="dots">${Array.from({ length: slides }, (_, i) => `<span class="${i ? "" : "on"}"></span>`).join("")}</div>` : ""}
-    <div class="between" style="margin-top:8px"><span class="kicker" id="slideLbl" style="color:#111;font-weight:600">Flat lay</span>
-      <span class="kicker">${worn.length ? `Swipe · Worn in ${worn.length}` : "Not in an outfit yet"}</span></div>
+    <div class="between" style="margin-top:8px"><span class="kicker" id="slideLbl" style="color:#111;font-weight:600">${label(0)}</span>
+      <span class="kicker">${worn.length ? `Swipe · Worn in ${worn.length}` : np > 1 ? "Swipe for more photos" : "Not in an outfit yet"}</span></div>
     <div class="stack" style="gap:4px;margin-top:16px">
       <h2 class="it" style="font-size:32px">${esc(g.name || "Untitled")}</h2>
       ${g.brand ? `<span class="muted">${esc(g.brand)}</span>` : ""}
     </div>
-    <div class="specs">${TAG_GROUPS.filter(([k]) => g.tags?.[k]?.length).map(([k, label]) =>
-      `<div><span class="lbl">${label}</span><span>${g.tags[k].map((t) => `<a href="#/" data-act="tagJump" data-tag="${esc(t)}" style="text-decoration:none">${esc(t)}</a>`).join(", ")}</span></div>`).join("") || `<div><span class="lbl">Tags</span><span class="muted">None yet</span></div>`}</div>
+    <div class="specs">${TAG_GROUPS.filter(([k]) => g.tags?.[k]?.length).map(([k, lbl]) =>
+      `<div><span class="lbl">${lbl}</span><span>${g.tags[k].map((t) => `<a href="#/" data-act="tagJump" data-tag="${esc(t)}" style="text-decoration:none">${esc(t)}</a>`).join(", ")}</span></div>`).join("") || `<div><span class="lbl">Tags</span><span class="muted">None yet</span></div>`}</div>
     <div class="actions"><button class="btn red" data-act="toTrip" data-id="${id}">Add to suitcase</button><a class="btn" href="#/g/${id}/edit">Edit</a></div>
     <a class="btn block" style="margin-top:10px" href="#/build?g=${id}">Build an outfit with this</a>`;
   const car = $("#car");
   car.addEventListener("scroll", () => {
     const i = Math.round(car.scrollLeft / car.clientWidth);
     $$("#dots span").forEach((d, j) => d.classList.toggle("on", i === j));
-    $("#slideLbl").textContent = i === 0 ? "Flat lay" : `Outfit ${i} of ${worn.length}`;
+    $("#slideLbl").textContent = label(i);
   }, { passive: true });
 }
 
 /* ============ GARMENT FORM ============ */
+async function makeThumb(src) {
+  const img = new Image(); img.src = src; await img.decode();
+  const c = document.createElement("canvas"); c.width = 360; c.height = Math.round(360 * img.naturalHeight / img.naturalWidth);
+  const ctx = c.getContext("2d"); ctx.imageSmoothingQuality = "high"; ctx.drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.8);
+}
+const newKey = () => "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
 function viewGarmentForm(id) {
   ui.form = true;
   const g = id ? byId("garments", id) : null;
   if (id && !g) { app.innerHTML = backBar() + `<p class="muted">Not found.</p>`; return; }
-  const st = { file: null, result: null, removeBg: true, fixLight: true, busy: false, tags: structuredClone(g?.tags || {}) };
+  // items: existing {key} or new {file, result, busy, status}
+  const st = { items: g ? gPhotos(g).map((key) => ({ key })) : [], removeBg: true, fixLight: true, tags: structuredClone(g?.tags || {}) };
+  const original = g ? gPhotos(g) : [];
   app.innerHTML = `
     ${backBar(id ? "Edit piece" : "New piece")}
-    <div id="photoArea">${g ? `<div class="preview"><img data-photo="${id}" src="${g.thumb}" alt=""></div>` : ""}</div>
-    <label class="btn block" style="margin-top:10px;position:relative">${g ? "Replace photo" : "Take or choose photo"}
-      <input type="file" accept="image/*" id="file" style="position:absolute;opacity:0;width:1px;height:1px"></label>
-    <div id="opts" ${g ? "hidden" : ""} style="margin-top:6px">
+    <div id="photoArea"></div>
+    <label class="btn block" style="margin-top:10px;position:relative" id="addBtn">Add photos
+      <input type="file" accept="image/*" multiple id="file" style="position:absolute;opacity:0;width:1px;height:1px"></label>
+    <div style="margin-top:6px">
       <label class="toggle">Remove background (AI) <input type="checkbox" id="optBg" checked></label>
       <label class="toggle">Fix lighting <input type="checkbox" id="optLight" checked></label>
     </div>
     <form id="gf" class="stack" style="margin-top:14px">
       <div class="field"><label for="name">Name</label><input id="name" value="${esc(g?.name || "")}" placeholder="e.g. Cable-knit crewneck"></div>
       <div class="field"><label for="brand">Brand</label><input id="brand" value="${esc(g?.brand || "")}" placeholder="Optional"></div>
-      ${TAG_GROUPS.map(([k, label]) => {
-        const opts = [...new Set([...PRESETS[k], ...usedValues(k), ...(st.tags[k] || [])])];
-        return `<div class="tag-group" data-group="${k}"><span class="lbl">${label}</span>
-          <div class="chips wrap">${opts.map((t) => `<button type="button" class="chip ${(st.tags[k] || []).includes(t) ? "on" : ""}" data-t="${esc(t)}">${esc(t)}</button>`).join("")}</div>
-          <div class="tag-add"><input placeholder="Add your own ${label.toLowerCase()} tag" aria-label="New ${label} tag"><button type="button" class="btn small" data-addtag>Add</button></div></div>`;
-      }).join("")}
+      ${TAG_GROUPS.map(([k, label]) => `<div class="tag-group" data-group="${k}"><span class="lbl">${label}</span>
+          <div class="chips wrap"></div>
+          <div class="tag-add"><input placeholder="Add your own ${label.toLowerCase()} tag" aria-label="New ${label} tag"><button type="button" class="btn small" data-addtag>Add</button></div></div>`).join("")}
       <button class="btn red block" id="save">${id ? "Save changes" : "Save to closet"}</button>
       ${id ? "" : `<button type="button" class="btn block" id="saveMore">Save &amp; add another</button>`}
       ${id ? `<button type="button" class="link" id="del" style="align-self:center">Delete this piece</button>` : ""}
     </form>`;
-  if (!g) {
-    $("#photoArea").innerHTML = `<label class="pick-photo" for="file">${ICON.camera}<span class="kicker">Tap to add a photo</span><span class="muted" style="font-size:13px">Lay it flat, shoot from above, good light</span></label>`;
-    preloadAI();
-  }
-  const run = async () => {
-    if (!st.file) return;
-    st.busy = true;
-    $("#photoArea").innerHTML = `<div class="preview"><img id="pv" alt="Preview" src="${URL.createObjectURL(st.file)}"><div class="status" id="pst">Working…</div></div>`;
-    try {
-      st.result = await processPhoto(st.file, { kind: "garment", removeBg: st.removeBg, fixLight: st.fixLight, onStatus: (s) => { const el = $("#pst"); if (el) el.textContent = s; } });
-      $("#pv").src = st.result.image; $("#pst")?.remove();
-      if (st.removeBg && !st.result.bgRemoved) toast("AI cutout unavailable right now — saved the photo as is.");
-    } catch (e) { console.error(e); toast("Couldn't read that photo."); $("#pst")?.remove(); }
-    st.busy = false;
+  preloadAI();
+
+  const drawPhotos = () => {
+    const area = $("#photoArea");
+    if (!st.items.length) {
+      area.innerHTML = `<label class="pick-photo" for="file">${ICON.camera}<span class="kicker">Tap to add photos</span><span class="muted" style="font-size:13px">Lay it flat, shoot from above, good light. You can add more than one.</span></label>`;
+      return;
+    }
+    area.innerHTML = `<div class="grid ${st.items.length > 1 ? "" : ""}">${st.items.map((it, i) => `
+      <div class="card">
+        <div class="preview">
+          <img alt="Photo ${i + 1}" ${it.key ? `data-photo="${it.key}"` : ""} src="${it.result ? it.result.image : it.file ? it.preview : ""}">
+          ${it.busy ? `<div class="status">${esc(it.status || "Working…")}</div>` : ""}
+        </div>
+        <div class="between">
+          ${i === 0 ? `<span class="sub" style="color:var(--red);font-weight:600">Cover</span>` : `<button type="button" class="link" data-cover="${i}" style="padding:8px 0">Make cover</button>`}
+          <button type="button" class="link" data-rm="${i}" style="padding:8px 0;color:#5a5a5a">Remove</button>
+        </div>
+      </div>`).join("")}</div>`;
+    hydratePhotos(area);
   };
-  $("#file").onchange = (e) => { st.file = e.target.files[0]; $("#opts").hidden = false; run(); };
-  $("#optBg").onchange = (e) => { st.removeBg = e.target.checked; run(); };
-  $("#optLight").onchange = (e) => { st.fixLight = e.target.checked; run(); };
+  const processItem = async (it) => {
+    it.busy = true; it.status = "Working…"; drawPhotos();
+    try {
+      it.result = await processPhoto(it.file, { kind: "garment", removeBg: st.removeBg, fixLight: st.fixLight, onStatus: (s) => { it.status = s; const el = $$("#photoArea .status")[0]; if (el && s) el.textContent = s; } });
+      if (st.removeBg && !it.result.bgRemoved) toast("AI cutout unavailable right now — kept the photo as is.");
+    } catch (e) { console.error(e); toast("Couldn't read that photo."); st.items.splice(st.items.indexOf(it), 1); }
+    it.busy = false; drawPhotos();
+  };
+  let queue = Promise.resolve();
+  const enqueue = (it) => { queue = queue.then(() => st.items.includes(it) && processItem(it)); };
+  drawPhotos();
+  $("#file").onchange = (e) => {
+    [...e.target.files].forEach((file) => { const it = { file, preview: URL.createObjectURL(file), busy: true, status: "Waiting…" }; st.items.push(it); enqueue(it); });
+    e.target.value = ""; drawPhotos();
+  };
+  const rerun = () => st.items.filter((it) => it.file).forEach((it) => { it.result = null; it.busy = true; it.status = "Waiting…"; enqueue(it); });
+  $("#optBg").onchange = (e) => { st.removeBg = e.target.checked; rerun(); drawPhotos(); };
+  $("#optLight").onchange = (e) => { st.fixLight = e.target.checked; rerun(); drawPhotos(); };
+  $("#photoArea").onclick = (e) => {
+    const c = e.target.closest("[data-cover]"), r = e.target.closest("[data-rm]");
+    if (c) { const i = +c.dataset.cover; st.items.unshift(st.items.splice(i, 1)[0]); drawPhotos(); }
+    if (r) { st.items.splice(+r.dataset.rm, 1); drawPhotos(); }
+  };
+
+  // tags: every section A–Z, presets + used + your own
   $$(".tag-group").forEach((grp) => {
     const k = grp.dataset.group, box = $(".chips", grp), input = $("input", grp);
+    const extra = new Set();
+    const drawChips = () => {
+      const opts = sortAZ([...new Set([...PRESETS[k], ...usedValues(k), ...(st.tags[k] || []), ...extra])]);
+      box.innerHTML = opts.map((t) => `<button type="button" class="chip ${(st.tags[k] || []).includes(t) ? "on" : ""}" data-t="${esc(t)}">${esc(t)}</button>`).join("");
+    };
+    drawChips();
     box.onclick = (e) => {
       const b = e.target.closest("[data-t]"); if (!b) return;
       const arr = (st.tags[k] ||= []); const t = b.dataset.t;
@@ -272,32 +318,37 @@ function viewGarmentForm(id) {
     };
     const add = () => {
       const t = input.value.trim(); if (!t) return;
-      const arr = (st.tags[k] ||= []); if (!arr.includes(t)) arr.push(t);
-      if (![...box.children].some((c) => c.dataset.t === t)) box.insertAdjacentHTML("beforeend", `<button type="button" class="chip on" data-t="${esc(t)}">${esc(t)}</button>`);
-      else [...box.children].find((c) => c.dataset.t === t).classList.add("on");
-      input.value = "";
+      const all = [...PRESETS[k], ...usedValues(k), ...(st.tags[k] || []), ...extra];
+      const match = all.find((x) => x.toLowerCase() === t.toLowerCase()) || t; // no duplicates that differ only by case
+      extra.add(match);
+      const arr = (st.tags[k] ||= []); if (!arr.includes(match)) arr.push(match);
+      input.value = ""; drawChips();
     };
     $("[data-addtag]", grp).onclick = add;
     input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } };
   });
+
   const save = async (another) => {
-    if (st.busy) return toast("Still processing the photo…");
-    if (!g && !st.result) return toast("Add a photo first.");
-    const tags = Object.fromEntries(Object.entries(st.tags).filter(([, v]) => v.length));
-    const doc = { name: $("#name").value.trim(), brand: $("#brand").value.trim(), tags, allTags: flatTags(tags) };
+    if (st.items.some((it) => it.busy)) return toast("Still processing photos…");
+    if (!st.items.length) return toast("Add a photo first.");
+    const tags = Object.fromEntries(Object.entries(st.tags).filter(([, v]) => v.length).map(([k, v]) => [k, sortAZ(v)]));
+    const keys = st.items.map((it) => it.key || (it.key = newKey()));
+    for (const it of st.items) if (it.result) { photoCache.set(it.key, Promise.resolve(it.result.image)); await store.putPhoto(it.key, it.result.image); }
+    const cover = st.items[0];
+    const thumb = cover.result ? cover.result.thumb : (cover.key === original[0] && g?.thumb) || await makeThumb(await photo(cover.key));
+    const doc = { name: $("#name").value.trim(), brand: $("#brand").value.trim(), tags, allTags: flatTags(tags), photos: keys, thumb };
     let gid = id;
-    if (st.result) doc.thumb = st.result.thumb;
     if (g) store.update("garments", id, doc);
     else gid = await store.add("garments", { ...doc, favorite: false, createdAt: now() });
-    if (st.result) { photoCache.set(gid, Promise.resolve(st.result.image)); await store.putPhoto(gid, st.result.image); }
+    original.filter((k) => !keys.includes(k)).forEach((k) => store.removePhoto(k));
     toast(g ? "Saved" : "Added to your closet");
     if (another) { ui.form = false; viewGarmentForm(); window.scrollTo(0, 0); } else go(`#/g/${gid}`);
   };
   $("#gf").onsubmit = (e) => { e.preventDefault(); save(false); };
   $("#saveMore")?.addEventListener("click", () => save(true));
   $("#del")?.addEventListener("click", async () => {
-    if (!confirm("Delete this piece? It will also be removed from trips.")) return;
-    store.remove("garments", id); store.removePhoto(id);
+    if (!confirm("Delete this piece? It will also be removed from suitcases.")) return;
+    store.remove("garments", id); gPhotos(g).forEach((k) => store.removePhoto(k));
     data.trips.filter((t) => (t.garmentIds || []).includes(id)).forEach((t) => store.update("trips", t.id, { garmentIds: t.garmentIds.filter((x) => x !== id) }));
     toast("Deleted"); go("#/");
   });
@@ -408,7 +459,7 @@ function viewBuilder(editId, params) {
       el.dataset.i = i;
       el.innerHTML = `<img alt="${esc(g?.name || "")}" src="${srcs.get(it.id) || g?.thumb || ""}">`;
       board.appendChild(el);
-      if (!srcs.has(it.id)) photo(it.id).then((s) => { if (s) { srcs.set(it.id, s); const im = $(`.item[data-i="${i}"] img`, board); if (im) im.src = s; } });
+      if (!srcs.has(it.id)) garmentPhoto(it.id).then((s) => { if (s) { srcs.set(it.id, s); const im = $(`.item[data-i="${i}"] img`, board); if (im) im.src = s; } });
     });
     const on = sel !== null;
     $("#size").disabled = $("#front").disabled = $("#rem").disabled = !on;
@@ -460,7 +511,7 @@ function viewBuilder(editId, params) {
     const ctx = c.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, H);
     ctx.globalCompositeOperation = "multiply";
     for (const it of items) {
-      const src = srcs.get(it.id) || (await photo(it.id)) || byId("garments", it.id)?.thumb;
+      const src = srcs.get(it.id) || (await garmentPhoto(it.id)) || byId("garments", it.id)?.thumb;
       if (!src) continue;
       const img = new Image(); img.src = src; await img.decode().catch(() => {});
       const w = (it.w / 100) * W, h = w * (img.naturalHeight / img.naturalWidth || 1);
@@ -481,16 +532,28 @@ function viewBuilder(editId, params) {
 }
 
 /* ============ LOOKBOOKS ============ */
+const lbSort = (arr) => [...arr].sort((a, b) => (b.start || new Date(b.createdAt || 0).toISOString().slice(0, 10)).localeCompare(a.start || new Date(a.createdAt || 0).toISOString().slice(0, 10)));
+function lookbookResults() {
+  const q = ui.lbQuery.trim().toLowerCase();
+  const list = lbSort(data.lookbooks).filter((l) => !q || [l.name, lbDates(l)].join(" ").toLowerCase().includes(q));
+  if (!data.lookbooks.length) return `<div class="empty"><h2 class="it">No lookbooks yet</h2><p>Make one for a trip — like “Europe Trip” — and add your outfit photos.</p></div>`;
+  if (!list.length) return `<p class="muted">No lookbooks match “${esc(ui.lbQuery)}”.</p>`;
+  return `<div class="grid">${list.map((l) => {
+    const cover = (l.outfitIds || []).map((id) => byId("outfits", id)).find(Boolean);
+    const n = (l.outfitIds || []).filter((id) => byId("outfits", id)).length;
+    return `<a class="card" href="#/l/${l.id}">${cover ? `<img class="ph tall" src="${cover.thumb}" alt="">` : `<div class="ph tall placeholder">No outfits yet</div>`}
+      <span class="it" style="font-size:20px;line-height:1.1">${esc(l.name)}</span>
+      <span class="sub">${[lbDates(l), `${n} ${n === 1 ? "outfit" : "outfits"}`].filter(Boolean).join(" · ")}</span></a>`;
+  }).join("")}</div>`;
+}
 function viewLookbooks() {
-  const list = newest(data.lookbooks);
+  const n = data.lookbooks.length;
   app.innerHTML = `${pageTitle("Memories", "Lookbooks")}
-    <div class="between" style="margin:8px 0 16px"><span class="kicker">${list.length} ${list.length === 1 ? "lookbook" : "lookbooks"}</span><button class="btn red small" data-act="newLookbook">+ New lookbook</button></div>
-    ${list.length ? `<div class="grid">${list.map((l) => {
-      const cover = (l.outfitIds || []).map((id) => byId("outfits", id)).find(Boolean);
-      return `<a class="card" href="#/l/${l.id}">${cover ? `<img class="ph tall" src="${cover.thumb}" alt="">` : `<div class="ph tall placeholder">No outfits yet</div>`}
-        <span class="it" style="font-size:20px;line-height:1.1">${esc(l.name)}</span>
-        <span class="sub">${((n) => `${n} ${n === 1 ? "outfit" : "outfits"}`)((l.outfitIds || []).filter((id) => byId("outfits", id)).length)}</span></a>`;
-    }).join("")}</div>` : `<div class="empty"><h2 class="it">No lookbooks yet</h2><p>Make one for a trip — like “Europe Trip” — and add your outfit photos.</p></div>`}`;
+    <div class="between" style="margin:8px 0 12px"><span class="kicker">${n} ${n === 1 ? "lookbook" : "lookbooks"}</span><button class="btn red small" data-act="newLookbook">+ New lookbook</button></div>
+    ${n ? `<label class="search" style="margin-bottom:16px">${ICON.search}<span style="position:absolute;left:-9999px">Search lookbooks</span>
+      <input id="lbq" type="search" placeholder="Search lookbooks — Europe, June…" value="${esc(ui.lbQuery)}" autocomplete="off"></label>` : ""}
+    <div id="lbResults">${lookbookResults()}</div>`;
+  $("#lbq")?.addEventListener("input", (e) => { ui.lbQuery = e.target.value; $("#lbResults").innerHTML = lookbookResults(); });
 }
 
 function viewLookbook(id) {
@@ -498,11 +561,12 @@ function viewLookbook(id) {
   if (!l) { app.innerHTML = backBar() + `<p class="muted">This lookbook was removed.</p>`; return; }
   const outs = (l.outfitIds || []).map((x) => byId("outfits", x)).filter(Boolean);
   const trip = l.tripId ? byId("trips", l.tripId) : null;
+  const meta = [lbDates(l), `${outs.length} ${outs.length === 1 ? "outfit" : "outfits"}`].filter(Boolean).join(" · ");
   app.innerHTML = `
     ${backBar("Lookbook", `<button class="link" data-act="lbEdit" style="padding:12px 8px">${ui.lbEdit ? "Done" : "Edit"}</button>`)}
     <h1 class="it" style="font-size:40px;margin:6px 0 4px;line-height:1.05">${esc(l.name)}</h1>
-    <span class="kicker">${outs.length} ${outs.length === 1 ? "outfit" : "outfits"}${trip ? ` · <a href="#/t/${trip.id}" style="color:inherit">${esc(tripDates(trip))}</a>` : ""}</span>
-    ${ui.lbEdit ? `<div class="actions"><button class="btn" data-act="renameLb" data-id="${id}">Rename</button><button class="btn" data-act="delLb" data-id="${id}">Delete lookbook</button></div>
+    <span class="kicker">${esc(meta)}${trip ? ` · <a href="#/t/${trip.id}" style="color:inherit">Suitcase</a>` : ""}</span>
+    ${ui.lbEdit ? `<div class="actions"><button class="btn" data-act="editLb" data-id="${id}">Name &amp; dates</button><button class="btn" data-act="delLb" data-id="${id}">Delete lookbook</button></div>
       <p class="muted" style="font-size:13px">Tap an outfit to take it out of this lookbook.</p>`
     : `<div class="actions"><a class="btn" href="#/add/outfit?lb=${id}">Upload</a><a class="btn" href="#/build?lb=${id}">Build</a><button class="btn red" data-act="lbAddExisting" data-id="${id}">Add</button></div>`}
     <div style="margin-top:18px">${outs.length ? `<div class="grid">${outs.map((o) => ui.lbEdit
@@ -510,33 +574,30 @@ function viewLookbook(id) {
       : outfitCard(o)).join("")}</div>` : `<div class="empty"><p>Upload outfit photos from the trip, or add outfits you already have.</p></div>`}</div>`;
 }
 
-/* ============ TRIPS ============ */
+/* ============ SUITCASES ============ */
 function tripCard(t) {
   const gs = garmentsOf(t.garmentIds);
-  return `<a class="trip ${isPast(t) ? "past" : ""}" href="#/t/${t.id}">
-    <div class="between"><span class="kicker" style="color:inherit;font-weight:600">${isPast(t) ? "Past trip" : "Upcoming · Suitcase"}</span><span style="font-size:12px">${esc(tripDates(t))}</span></div>
+  return `<a class="trip" href="#/t/${t.id}">
+    <div class="between"><span class="kicker" style="color:inherit;font-weight:600">Suitcase</span><span style="font-size:12px">${esc(t.location || "")}</span></div>
     <h2>${esc(t.name)}</h2>
     <div class="thumbs">${gs.slice(0, 4).map((g) => `<img src="${g.thumb}" alt="">`).join("")}${gs.length > 4 ? `<span style="font-size:13px;margin-left:4px">+${gs.length - 4}</span>` : ""}${gs.length ? "" : `<span style="font-size:13px">Nothing packed yet</span>`}</div>
     <div class="foot"><span>${gs.length} ${gs.length === 1 ? "piece" : "pieces"} packed</span><span>Open →</span></div></a>`;
 }
 function viewTrips() {
-  const up = data.trips.filter((t) => !isPast(t)).sort((a, b) => (a.start || "9").localeCompare(b.start || "9"));
-  const past = data.trips.filter(isPast).sort((a, b) => (b.start || "").localeCompare(a.start || ""));
   app.innerHTML = `${pageTitle("Travel", "Suitcase")}
-    <div class="between" style="margin:8px 0 16px"><span class="kicker">Plan what you're packing</span><button class="btn red small" data-act="newTrip">+ New trip</button></div>
-    ${data.trips.length ? "" : `<div class="empty"><h2 class="it">No trips yet</h2><p>Going to New York? Make a trip and pick the pieces you're bringing.</p></div>`}
-    <div class="stack" style="gap:14px">${up.map(tripCard).join("")}</div>
-    ${past.length ? `<div class="section-h"><span class="kicker red">Past trips</span></div><div class="stack" style="gap:14px">${past.map(tripCard).join("")}</div>` : ""}`;
+    <div class="between" style="margin:8px 0 16px"><span class="kicker">Plan what you're packing</span><button class="btn red small" data-act="newTrip">+ New suitcase</button></div>
+    ${data.trips.length ? `<div class="stack" style="gap:14px">${newest(data.trips).map(tripCard).join("")}</div>`
+      : `<div class="empty"><h2 class="it">No suitcases yet</h2><p>Going to New York? Make a suitcase and pick the pieces you're bringing.</p></div>`}`;
 }
 function viewTrip(id) {
   const t = byId("trips", id);
-  if (!t) { app.innerHTML = backBar() + `<p class="muted">This trip was removed.</p>`; return; }
+  if (!t) { app.innerHTML = backBar() + `<p class="muted">This suitcase was removed.</p>`; return; }
   const gs = garmentsOf(t.garmentIds);
   const lb = t.lookbookId ? byId("lookbooks", t.lookbookId) : null;
   const byType = {};
   gs.forEach((g) => (byType[g.tags?.type?.[0] || "Other"] ||= []).push(g));
   app.innerHTML = `
-    ${backBar(esc(tripDates(t)), `<button class="link" data-act="editTrip" data-id="${id}" style="padding:12px 8px">Edit</button>`)}
+    ${backBar(esc(t.location || "Suitcase"), `<button class="link" data-act="editTrip" data-id="${id}" style="padding:12px 8px">Edit</button>`)}
     <h1 class="it" style="font-size:44px;margin:6px 0 4px;line-height:1">${esc(t.name)}</h1>
     <span class="kicker">${gs.length} ${gs.length === 1 ? "piece" : "pieces"} packed</span>
     <div class="actions"><button class="btn red" data-act="packTrip" data-id="${id}">Add pieces</button><a class="btn" href="#/build?trip=${id}">Build outfit</a></div>
@@ -566,11 +627,11 @@ const ACT = {
   favG: (d) => { const g = byId("garments", d.id); store.update("garments", d.id, { favorite: !g.favorite }); },
   favO: (d) => { const o = byId("outfits", d.id); store.update("outfits", d.id, { favorite: !o.favorite }); },
   toTrip: async (d) => {
-    const trips = data.trips.filter((t) => !isPast(t));
+    const trips = newest(data.trips);
     const res = await openSheet(`
       <h2 class="it">Add to suitcase</h2>
-      ${trips.map((t) => { const on = (t.garmentIds || []).includes(d.id); return `<button class="menu-item" data-t="${t.id}"><strong>${on ? "✓ " : ""}${esc(t.name)}</strong><span>${esc(tripDates(t))} · ${on ? "Packed — tap to unpack" : "Tap to pack"}</span></button>`; }).join("")}
-      <button class="btn block" data-new>+ New trip</button>`, (p, close) => {
+      ${trips.map((t) => { const on = (t.garmentIds || []).includes(d.id); return `<button class="menu-item" data-t="${t.id}"><strong>${on ? "✓ " : ""}${esc(t.name)}</strong><span>${t.location ? esc(t.location) + " · " : ""}${on ? "Packed — tap to unpack" : "Tap to pack"}</span></button>`; }).join("")}
+      <button class="btn block" data-new>+ New suitcase</button>`, (p, close) => {
       p.addEventListener("click", (e) => { const b = e.target.closest("[data-t]"); if (b) close(b.dataset.t); if (e.target.closest("[data-new]")) close("__new"); });
     });
     if (!res) return;
@@ -579,7 +640,7 @@ const ACT = {
     const t = byId("trips", tid); const ids = t?.garmentIds || [];
     const on = ids.includes(d.id);
     store.update("trips", tid, { garmentIds: on ? ids.filter((x) => x !== d.id) : [...ids, d.id] });
-    toast(on ? `Unpacked from ${t?.name || "trip"}` : `Packed for ${t?.name || "your trip"}`);
+    toast(on ? `Unpacked from ${t?.name || "suitcase"}` : `Packed in ${t?.name || "your suitcase"}`);
   },
   tagOutfit: async (d) => { const o = byId("outfits", d.id); const ids = await pickGarments("Pieces in this outfit", o.garmentIds || []); if (ids) store.update("outfits", d.id, { garmentIds: ids }); },
   toLookbook: async (d) => {
@@ -603,7 +664,15 @@ const ACT = {
   },
   newLookbook: async () => { const id = await createLookbook(); if (id) go(`#/l/${id}`); },
   lbEdit: () => { ui.lbEdit = !ui.lbEdit; render(); },
-  renameLb: async (d) => { const l = byId("lookbooks", d.id); const v = await ask("Rename lookbook", [{ name: "name", label: "Name", value: l.name, required: true }]); if (v?.name.trim()) store.update("lookbooks", d.id, { name: v.name.trim() }); },
+  editLb: async (d) => {
+    const l = byId("lookbooks", d.id);
+    const v = await ask("Name & dates", [
+      { name: "name", label: "Name", value: l.name, required: true },
+      { name: "start", label: "Start date (optional)", type: "date", value: l.start || "" },
+      { name: "end", label: "End date (optional)", type: "date", value: l.end || "" },
+    ]);
+    if (v) store.update("lookbooks", d.id, { name: v.name.trim() || l.name, start: v.start || "", end: v.end || "" });
+  },
   delLb: (d) => {
     if (!confirm("Delete this lookbook? Your outfits stay in Outfits.")) return;
     store.remove("lookbooks", d.id);
@@ -615,18 +684,17 @@ const ACT = {
   newTrip: async () => { const id = await createTrip(); if (id) go(`#/t/${id}`); },
   editTrip: async (d) => {
     const t = byId("trips", d.id);
-    const v = await openSheet(`<h2 class="it">Edit trip</h2>
+    const v = await openSheet(`<h2 class="it">Edit suitcase</h2>
       <form class="stack" id="tf">
-        <div class="field"><label for="tn">Trip name</label><input id="tn" name="name" value="${esc(t.name)}" required></div>
-        <div class="row"><div class="field" style="flex:1"><label for="ts">From</label><input id="ts" name="start" type="date" value="${esc(t.start || "")}"></div>
-        <div class="field" style="flex:1"><label for="te">To</label><input id="te" name="end" type="date" value="${esc(t.end || "")}"></div></div>
-        <div class="actions"><button type="button" class="btn" data-del>Delete trip</button><button class="btn red">Save</button></div>
+        <div class="field"><label for="tn">Suitcase name</label><input id="tn" name="name" value="${esc(t.name)}" required></div>
+        <div class="field"><label for="tl">Location</label><input id="tl" name="location" value="${esc(t.location || "")}" placeholder="e.g. New York"></div>
+        <div class="actions"><button type="button" class="btn" data-del>Delete</button><button class="btn red">Save</button></div>
       </form>`, (p, close) => {
       $("#tf", p).onsubmit = (e) => { e.preventDefault(); close(Object.fromEntries(new FormData(e.target))); };
       $("[data-del]", p).onclick = () => close("__del");
     });
-    if (v === "__del") { if (confirm("Delete this trip? Your pieces stay in your closet.")) { store.remove("trips", d.id); go("#/trips"); } return; }
-    if (v) store.update("trips", d.id, { name: v.name.trim() || t.name, start: v.start, end: v.end });
+    if (v === "__del") { if (confirm("Delete this suitcase? Your pieces stay in your closet.")) { store.remove("trips", d.id); go("#/trips"); } return; }
+    if (v) store.update("trips", d.id, { name: v.name.trim() || t.name, location: v.location.trim() });
   },
   packTrip: async (d) => { const t = byId("trips", d.id); const ids = await pickGarments(`Packing for ${t.name}`, t.garmentIds || []); if (ids) store.update("trips", d.id, { garmentIds: ids }); },
   tripToLb: async (d) => {
@@ -649,23 +717,27 @@ const ACT = {
 };
 
 async function createLookbook() {
-  const v = await ask("New lookbook", [{ name: "name", label: "Name", value: "", required: true }], "Create");
-  if (!v?.name.trim()) return null;
-  return store.add("lookbooks", { name: v.name.trim(), outfitIds: [], createdAt: now() });
-}
-async function createTrip() {
-  const v = await ask("New trip", [
-    { name: "name", label: "Where to?", value: "", required: true },
-    { name: "start", label: "From", type: "date" },
-    { name: "end", label: "To", type: "date" },
+  const v = await ask("New lookbook", [
+    { name: "name", label: "Name", value: "", required: true },
+    { name: "start", label: "Start date (optional)", type: "date" },
+    { name: "end", label: "End date (optional)", type: "date" },
   ], "Create");
   if (!v?.name.trim()) return null;
-  return store.add("trips", { name: v.name.trim(), start: v.start, end: v.end || v.start, garmentIds: [], createdAt: now() });
+  return store.add("lookbooks", { name: v.name.trim(), start: v.start || "", end: v.end || "", outfitIds: [], createdAt: now() });
+}
+async function createTrip() {
+  const v = await ask("New suitcase", [
+    { name: "name", label: "Suitcase name", value: "", required: true },
+    { name: "location", label: "Location", value: "" },
+  ], "Create");
+  if (!v?.name.trim()) return null;
+  return store.add("trips", { name: v.name.trim(), location: (v.location || "").trim(), garmentIds: [], createdAt: now() });
 }
 async function exportBackup() {
   toast("Preparing backup…");
   const photos = {};
-  for (const c of ["garments", "outfits"]) for (const x of data[c]) photos[x.id] = await photo(x.id);
+  for (const g of data.garments) for (const k of gPhotos(g)) photos[k] = await photo(k);
+  for (const o of data.outfits) photos[o.id] = await photo(o.id);
   const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), ...data, photos })], { type: "application/json" });
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
   a.download = `closet-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
